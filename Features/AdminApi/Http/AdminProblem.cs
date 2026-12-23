@@ -30,6 +30,10 @@ public static class AdminProblem
         [AdminProblemCodes.Conflict] = "Conflict",
         [AdminProblemCodes.MethodNotAllowed] = "Method not allowed",
         [AdminProblemCodes.Internal] = "Internal error",
+        [AdminProblemCodes.AdminKeyRequired] = "Admin key required",
+        [AdminProblemCodes.AdminKeyInvalid] = "Invalid admin key",
+        [AdminProblemCodes.AdminKeyNotConfigured] = "Admin key not configured",
+        [AdminProblemCodes.RateLimited] = "Too many requests",
     };
 
     public static AdminProblemBody Body(HttpContext context, int status, string code, string? detail = null,

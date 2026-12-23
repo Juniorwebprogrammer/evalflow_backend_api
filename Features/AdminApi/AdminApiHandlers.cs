@@ -6,6 +6,7 @@ using evalflow_backend_api.Features.Admin.CreateAdministrator;
 using evalflow_backend_api.Features.AdminApi.Access;
 using evalflow_backend_api.Features.AdminApi.Contract;
 using evalflow_backend_api.Features.AdminApi.Resources;
+using evalflow_backend_api.Features.AdminApi.Security;
 using evalflow_backend_api.Infrastructure.Database;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -44,7 +45,7 @@ public class GetAdminManifestHandler(AdminResourceCatalog catalog, AdminAppInfoP
     public Task<IResult> Handle(GetAdminManifestRecord request, CancellationToken cancellationToken)
     {
         var resources = catalog.All
-            .Select(r => request.CanWrite ? r.Descriptor : r.Descriptor with { Actions = [], Edit = null })
+            .Select(r => request.CanWrite ? r.Descriptor : r.Descriptor with { Actions = [], Edit = null, Create = null, Delete = null })
             .ToList();
         return Task.FromResult(Results.Ok(new AdminManifest(AdminContract.ContractVersion, appInfo.Get(), resources)));
     }
@@ -160,7 +161,7 @@ public class GetAdminResourceItemHandler(AdminResourceCatalog catalog) : IReques
 /// Runs an action (contract §12.3): admin:write and an operator grant (403), resource, action and record (404), the
 /// inputs (400 invalid_input), appliesTo (409). Every attempt goes to the log with who, what and the inputs.
 /// </summary>
-public class RunAdminActionHandler(AdminResourceCatalog catalog, ILogger<RunAdminActionHandler> logger) : IRequestHandler<RunAdminActionRecord, IResult>
+public class RunAdminActionHandler(AdminResourceCatalog catalog, AdminAuditLog audit, ILogger<RunAdminActionHandler> logger) : IRequestHandler<RunAdminActionRecord, IResult>
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -186,7 +187,9 @@ public class RunAdminActionHandler(AdminResourceCatalog catalog, ILogger<RunAdmi
 
         try
         {
-            var item = await resource.RunActionAsync(action.Key, request.Id, inputs, cancellationToken);
+            var item = await audit.RunAsync(caller, request.RequestId, "action", request.Resource, request.Id,
+                new { action = action.Key, inputs },
+                () => resource.RunActionAsync(action.Key, request.Id, inputs, cancellationToken), cancellationToken: cancellationToken);
             logger.LogInformation("[admin-api] action {RequestId} {Resource}/{Id} {Action} done", request.RequestId, request.Resource, request.Id, action.Key);
             return Results.Ok(new AdminItemResponse(item));
         }
@@ -219,7 +222,7 @@ public class RunAdminActionHandler(AdminResourceCatalog catalog, ILogger<RunAdmi
 /// (400 invalid_input), the record (404), then the resource's own rules (409). Every edit goes to the log with who, the
 /// record and, per field, the value before and after.
 /// </summary>
-public class EditAdminResourceItemHandler(AdminResourceCatalog catalog, ILogger<EditAdminResourceItemHandler> logger)
+public class EditAdminResourceItemHandler(AdminResourceCatalog catalog, AdminAuditLog audit, ILogger<EditAdminResourceItemHandler> logger)
     : IRequestHandler<EditAdminResourceItemRecord, IResult>
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -242,7 +245,8 @@ public class EditAdminResourceItemHandler(AdminResourceCatalog catalog, ILogger<
 
         try
         {
-            var item = await resource.EditAsync(request.Id, changes, cancellationToken);
+            var item = await audit.RunAsync(caller, request.RequestId, "update", request.Resource, request.Id, new { changes },
+                () => resource.EditAsync(request.Id, changes, cancellationToken), cancellationToken: cancellationToken);
             logger.LogInformation("[admin-api] edit {RequestId} sub={Sub} email={Email} {Resource}/{Id} done: {Diff}",
                 request.RequestId, caller.Sub, caller.Email, request.Resource, request.Id, Diff(before, item, changes.Keys));
             return Results.Ok(new AdminItemResponse(item));
@@ -266,3 +270,77 @@ public class EditAdminResourceItemHandler(AdminResourceCatalog catalog, ILogger<
         static JsonElement? Value(JsonElement item, string key) => item.TryGetProperty(key, out var value) ? value : null;
     }
 }
+
+/// <summary>
+/// Creates a record (contract §14.2): admin:write and an operator grant (403), a resource that can be created (405),
+/// the values (400 invalid_input), then the resource's own rules (409).
+/// </summary>
+public class CreateAdminResourceItemHandler(AdminResourceCatalog catalog, AdminAuditLog audit) : IRequestHandler<CreateAdminResourceItemRecord, IResult>
+{
+    public async Task<IResult> Handle(CreateAdminResourceItemRecord request, CancellationToken cancellationToken)
+    {
+        AdminWriteAccess.Require(request.Caller);
+        var resource = catalog.Require(request.Resource);
+        var create = resource.Descriptor.Create
+                     ?? throw new AdminApiException(StatusCodes.Status405MethodNotAllowed, AdminProblemCodes.MethodNotAllowed,
+                         $"{request.Resource} can't be created");
+        var values = AdminActionInputs.ValidateValues(create, request.Body);
+
+        var id = await audit.RunAsync(request.Caller, request.RequestId, "create", request.Resource, null, new { values },
+            () => resource.CreateAsync(values, cancellationToken), created => created, cancellationToken);
+        var item = await resource.GetAsync(id, cancellationToken)
+                   ?? throw AdminApiException.NotFound($"{request.Resource}/{id} doesn't exist");
+        return Results.Json(new AdminItemResponse(item), statusCode: StatusCodes.Status201Created);
+    }
+}
+
+public class PreviewAdminDeleteHandler(AdminResourceCatalog catalog) : IRequestHandler<PreviewAdminDeleteRecord, IResult>
+{
+    public async Task<IResult> Handle(PreviewAdminDeleteRecord request, CancellationToken cancellationToken)
+    {
+        AdminWriteAccess.Require(request.Caller);
+        var resource = catalog.Require(request.Resource);
+        var preview = await resource.PreviewDeleteAsync(request.Id, request.Caller, cancellationToken)
+                      ?? throw AdminApiException.NotFound($"{request.Resource}/{request.Id} doesn't exist");
+        return Results.Ok(preview);
+    }
+}
+
+/// <summary>
+/// Deletes a record (contract §14.3): admin:write and an operator grant, a preview that allows it (409 with the reason)
+/// and exactly its confirmText (400).
+/// </summary>
+public class DeleteAdminResourceItemHandler(AdminResourceCatalog catalog, AdminAuditLog audit) : IRequestHandler<DeleteAdminResourceItemRecord, IResult>
+{
+    public async Task<IResult> Handle(DeleteAdminResourceItemRecord request, CancellationToken cancellationToken)
+    {
+        AdminWriteAccess.Require(request.Caller);
+        var resource = catalog.Require(request.Resource);
+        var confirm = request.Body is { ValueKind: JsonValueKind.Object } body && body.TryGetProperty("confirm", out var given)
+                      && given.ValueKind == JsonValueKind.String ? given.GetString() : null;
+
+        // What was typed to confirm isn't logged: it's usually the email of whoever is being deleted.
+        await audit.RunAsync(request.Caller, request.RequestId, "delete", request.Resource, request.Id, null, async () =>
+        {
+            var preview = await resource.PreviewDeleteAsync(request.Id, request.Caller, cancellationToken)
+                          ?? throw AdminApiException.NotFound($"{request.Resource}/{request.Id} doesn't exist");
+            if (!preview.Allowed) throw AdminApiException.Conflict(preview.Reason ?? "It can't be deleted");
+            if (confirm != preview.ConfirmText)
+                throw AdminApiException.InvalidInput("The confirmation doesn't match", [new("confirm", $"Type {preview.ConfirmText}")]);
+            await resource.DeleteAsync(request.Id, cancellationToken);
+            return true;
+        }, cancellationToken: cancellationToken);
+
+        return Results.Ok(new AdminDeletedResponse(true, request.Id));
+    }
+}
+
+internal static class AdminWriteAccess
+{
+    public static void Require(AdminCaller caller)
+    {
+        var access = caller.CheckWrite();
+        if (!access.Allowed) throw new AdminApiException(StatusCodes.Status403Forbidden, access.Code!, access.Detail!);
+    }
+}
+

@@ -56,7 +56,22 @@ dotnet run -- create-admin <email> <nombre> <apellidos>
 | `POST /admin/v1/{resource}/{id}/actions/{action}` | `{ inputs }` → `{ item }`. Hoy: `companies` / `set-plan` (`planId`: `starter`, `professional`, `enterprise` o `vexxen_sync` para volver a la suscripción de Vexxen), lo mismo que `PUT /Company/{identificationId}/plan`; `email-outbox` / `retry`. |
 | `PATCH /admin/v1/{resource}/{id}` | `{ changes }` → `{ item }`, solo con los campos de `edit.inputs`. `companies`: `name`, `cif`, `fiscalAddress`, `sector`. `users`: `role` (`owner`, `rrhh`, `superior`, `employee`; nunca Administrator). `409 conflict` si deja la empresa sin Owner activo o rebaja al Owner que paga la suscripción. |
 
-Recursos: `companies`, `users`, `evaluation-cycles` y `email-outbox`. La empresa interna (`evalflow-internal`) y sus usuarios (los Administrators) no aparecen ni cuentan en las estadísticas. Nunca se devuelven tokens de invitación, el cuerpo cifrado de los emails ni otros secretos.
+| `POST /admin/v1/{resource}` | `{ values }` → `201 { item }`, con los campos de `create.inputs`. |
+| `GET /admin/v1/{resource}/{id}/delete-preview` y `DELETE /admin/v1/{resource}/{id}` | Qué se llevaría el borrado y, con `{ confirm }` igual a su `confirmText`, el borrado. |
+
+| Recurso | Qué se puede hacer |
+| --- | --- |
+| `companies` | Editar, cambiar de plan y eliminar (con todo lo suyo; la suscripción de Vexxen no se toca). |
+| `users` | Invitar, editar (rol, departamento, puesto, responsable), reenviar invitación, activar, desactivar y eliminar (solo sin evaluaciones). |
+| `departments`, `job-positions` | Crear, editar y eliminar. |
+| `evaluation-cycles` | Crear, editar y eliminar (ni activos ni completados). |
+| `templates`, `questions` | Crear, editar y eliminar (no lo que ya tiene evaluaciones o respuestas). |
+| `email-outbox` | Reintentar y eliminar. |
+| `audit-log` | Solo lectura: lo cambiado desde Vexxen Administrator. |
+
+Se aplican los límites del plan de cada empresa. La empresa interna (`evalflow-internal`) y sus usuarios (los Administrators) no aparecen ni cuentan en las estadísticas. Nunca se devuelven tokens de invitación, el cuerpo cifrado de los emails ni otros secretos.
+
+**Clave de administración.** Además del token, cada petición lleva `X-Admin-Key` con el valor de `ADMIN_API_KEY`. Sin la variable se puede leer pero no cambiar nada. Hay límites por usuario (600 lecturas, 60 escrituras y 20 borrados por minuto) y por IP para los fallos (20 en 5 minutos); son en memoria, por instancia. Cada alta, edición, acción y borrado queda en la tabla `AdminAuditEntries`.
 
 **Autenticación.** Solo con el access token de Vexxen Administrator (esquema JWT `VexxenAdmin`, aparte del JWT de EvalFlow): ES256, `typ` `at+jwt`, `iss` = `VexxenAdmin:Issuer` (las claves se descubren en `{issuer}/.well-known/openid-configuration`), `aud` = `VexxenAdmin:Audience`, `exp`/`nbf` con 60 s de tolerancia. Después: `403 forbidden` sin scope `admin:read` o sin permisos, `403 unsupported_grant` si algún permiso tiene `tenant`, y las acciones y la edición necesitan además el scope `admin:write` y el rol `operator`. No pide `X-Api-Key` ni usa CORS. El JWT de EvalFlow no abre `/admin/v1` y el token de administración no abre el resto de la API.
 
@@ -64,6 +79,7 @@ Todas las respuestas llevan `Cache-Control: no-store` y `X-Request-Id` (el que l
 
 | Variable | Por defecto | Qué es |
 | --- | --- | --- |
+| `ADMIN_API_KEY` | sin valor | La clave de administración, 32 caracteres como mínimo (`openssl rand -base64 48`). |
 | `VexxenAdmin__Issuer` | `https://vexxen-home.vercel.app` (`http://localhost:3000` en Development) | El Vexxen que firma los tokens (su `APP_URL`). |
 | `VexxenAdmin__Audience` | `evalflow` | El appId de EvalFlow en Vexxen. |
 | `VexxenAdmin__Environment` | `production` / `local` según `ASPNETCORE_ENVIRONMENT` | Opcional: el entorno que dice el manifest. |

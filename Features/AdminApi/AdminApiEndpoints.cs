@@ -3,7 +3,9 @@ using evalflow_backend_api.Features.AdminApi.Access;
 using evalflow_backend_api.Features.AdminApi.Contract;
 using evalflow_backend_api.Features.AdminApi.Http;
 using evalflow_backend_api.Features.AdminApi.Resources;
+using evalflow_backend_api.Features.AdminApi.Security;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 
 namespace evalflow_backend_api.Features.AdminApi;
 
@@ -20,11 +22,18 @@ public static class AdminApiEndpoints
     {
         services.AddVexxenAdminAuthentication(configuration);
         services.AddScoped<AdminAppInfoProvider>();
+        services.AddSingleton<AdminSecurity>();
+        services.AddSingleton<AdminAuditLog>();
         // Manifest order.
         services.AddScoped<IAdminResource, CompaniesAdminResource>();
         services.AddScoped<IAdminResource, UsersAdminResource>();
+        services.AddScoped<IAdminResource, DepartmentsAdminResource>();
+        services.AddScoped<IAdminResource, JobPositionsAdminResource>();
         services.AddScoped<IAdminResource, EvaluationCyclesAdminResource>();
+        services.AddScoped<IAdminResource, TemplatesAdminResource>();
+        services.AddScoped<IAdminResource, QuestionsAdminResource>();
         services.AddScoped<IAdminResource, EmailOutboxAdminResource>();
+        services.AddScoped<IAdminResource, AuditLogAdminResource>();
         services.AddScoped<AdminResourceCatalog>();
         return services;
     }
@@ -55,6 +64,17 @@ public static class AdminApiEndpoints
 
         group.MapPatch("/{resource}/{id}", async (string resource, string id, HttpContext context, ISender sender) =>
             await sender.Send(new EditAdminResourceItemRecord(resource, id, await ReadBodyAsync(context.Request),
+                AdminCaller.From(context), AdminRequestId.Get(context))));
+
+        group.MapPost("/{resource}", async (string resource, HttpContext context, ISender sender) =>
+            await sender.Send(new CreateAdminResourceItemRecord(resource, await ReadBodyAsync(context.Request),
+                AdminCaller.From(context), AdminRequestId.Get(context))));
+
+        group.MapGet("/{resource}/{id}/delete-preview", (string resource, string id, HttpContext context, ISender sender) =>
+            sender.Send(new PreviewAdminDeleteRecord(resource, id, AdminCaller.From(context))));
+
+        group.MapDelete("/{resource}/{id}", async (string resource, string id, HttpContext context, ISender sender) =>
+            await sender.Send(new DeleteAdminResourceItemRecord(resource, id, await ReadBodyAsync(context.Request),
                 AdminCaller.From(context), AdminRequestId.Get(context))));
 
         group.MapPost("/{resource}/{id}/actions/{action}", async (string resource, string id, string action, HttpContext context, ISender sender) =>
@@ -99,9 +119,10 @@ public static class AdminApiEndpoints
 
 /// <summary>
 /// After the VexxenAdmin scheme has validated the token: the 403 rules (scope admin:read, some grant, no tenant;
-/// contract §5.2), the audit log of every request (sub, email, path, query) and the Admin API errors as problem+json.
+/// contract §5.2), the admin key and the limits (§15), the log of every request (sub, email, path, query) and the Admin
+/// API errors as problem+json.
 /// </summary>
-public class AdminApiAccessFilter(ILogger<AdminApiAccessFilter> logger) : IEndpointFilter
+public class AdminApiAccessFilter(AdminSecurity security, ILogger<AdminApiAccessFilter> logger) : IEndpointFilter
 {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -117,6 +138,8 @@ public class AdminApiAccessFilter(ILogger<AdminApiAccessFilter> logger) : IEndpo
             return AdminProblem.Result(http, StatusCodes.Status403Forbidden, access.Code!, access.Detail);
         }
 
+        if (security.Check(http, caller.Sub) is { } refused) return refused;
+
         http.Items[AdminCaller.ItemKey] = caller;
         logger.LogInformation("[admin-api] {RequestId} sub={Sub} email={Email} {Method} {Path}{Query}",
             requestId, caller.Sub, caller.Email, http.Request.Method, http.Request.Path.Value, http.Request.QueryString.Value);
@@ -128,6 +151,13 @@ public class AdminApiAccessFilter(ILogger<AdminApiAccessFilter> logger) : IEndpo
         catch (AdminApiException ex)
         {
             return AdminProblem.From(http, ex);
+        }
+        catch (DbUpdateException ex)
+        {
+            // A unique index or a foreign key said no: nothing was saved.
+            logger.LogWarning(ex, "[admin-api] {RequestId} the database rejected the change", requestId);
+            return AdminProblem.Result(http, StatusCodes.Status409Conflict, AdminProblemCodes.Conflict,
+                "The database rejected the change: it clashes with other data.");
         }
     }
 }

@@ -19,6 +19,7 @@ public class AdminApiEndpointTests : IntegrationTestBase
     private HttpClient AdminClient(string token)
     {
         var client = CreateClient(includeApiKey: false);
+        client.DefaultRequestHeaders.Add("X-Admin-Key", VexxenAdminTokens.AdminKey);
         client.DefaultRequestHeaders.Authorization = VexxenAdminTokens.Bearer(token);
         return client;
     }
@@ -108,16 +109,17 @@ public class AdminApiEndpointTests : IntegrationTestBase
     {
         var manifest = await JsonAsync(await Viewer.GetAsync("/admin/v1/manifest"));
 
-        manifest.GetProperty("contractVersion").GetString().Should().Be("1.2");
+        manifest.GetProperty("contractVersion").GetString().Should().Be("1.3");
         manifest.GetProperty("app").GetProperty("id").GetString().Should().Be("evalflow");
         manifest.GetProperty("app").GetProperty("name").GetString().Should().Be("EvalFlow");
         manifest.GetProperty("resources").EnumerateArray().Select(r => r.GetProperty("key").GetString())
-            .Should().Equal("companies", "users", "evaluation-cycles", "email-outbox");
+            .Should().Equal("companies", "users", "departments", "job-positions", "evaluation-cycles", "templates", "questions",
+                "email-outbox", "audit-log");
 
         var companies = manifest.GetProperty("resources")[0];
         companies.GetProperty("list").GetProperty("defaultSort").GetString().Should().Be("-createdAt");
         companies.GetProperty("relations").EnumerateArray().Select(r => r.GetProperty("resource").GetString())
-            .Should().Equal("users", "evaluation-cycles");
+            .Should().Equal("users", "departments", "job-positions", "evaluation-cycles", "templates");
         // Optional properties are left out, not sent as null.
         companies.GetProperty("fields")[0].TryGetProperty("enum", out _).Should().BeFalse();
     }
@@ -267,7 +269,7 @@ public class AdminApiEndpointTests : IntegrationTestBase
     [Fact]
     public async Task UnknownResource_404NotFound()
     {
-        var response = await Viewer.GetAsync("/admin/v1/templates");
+        var response = await Viewer.GetAsync("/admin/v1/answers");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await JsonAsync(response)).GetProperty("code").GetString().Should().Be("not_found");

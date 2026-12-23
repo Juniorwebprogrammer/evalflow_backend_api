@@ -25,10 +25,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<UserAvatar> UserAvatars => Set<UserAvatar>();
     public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<AiEvaluationAnalysis> AiEvaluationAnalyses => Set<AiEvaluationAnalysis>();
+    public DbSet<AdminAuditEntry> AdminAuditEntries => Set<AdminAuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<AdminAuditEntry>().HasIndex(a => a.At);
 
         modelBuilder.Entity<Company>(entity =>
         {

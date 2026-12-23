@@ -47,6 +47,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         builder.UseSetting("Vexxen:ApiKey", "test-only-vexxen-api-key");
         builder.UseSetting("VexxenAdmin:Issuer", VexxenAdminTokens.Issuer);
         builder.UseSetting("VexxenAdmin:Audience", VexxenAdminTokens.Audience);
+        builder.UseSetting("ADMIN_API_KEY", VexxenAdminTokens.AdminKey);
 
         builder.ConfigureServices(services =>
         {

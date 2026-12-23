@@ -9,9 +9,10 @@ public static class AdminContract
 {
     /// <summary>
     /// 1.1: the manifest declares actions (write) for callers that can run them. 1.2: and which fields of each resource
-    /// can be edited (edit, PATCH /{resource}/{id}), to the same callers.
+    /// can be edited (edit, PATCH /{resource}/{id}), to the same callers. 1.3: and which can be created (create) and
+    /// deleted (delete), with the second lock of §15.
     /// </summary>
-    public const string ContractVersion = "1.2";
+    public const string ContractVersion = "1.3";
 
     public const string ReadScope = "admin:read";
     public const string WriteScope = "admin:write";
@@ -100,7 +101,14 @@ public sealed record InputDefault
     public string? FromField { get; init; }
 }
 
-/// <summary>An action input, or an editable field. Type: string, text, enum, boolean or number.</summary>
+/// <summary>A ref input: the resource whose records are offered. Scope: { filter: field } narrows them.</summary>
+public sealed record InputRef(string Resource)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Scope { get; init; }
+}
+
+/// <summary>An action input, a create input or an editable field. Type: string, text, enum, boolean, number, date or ref.</summary>
 public sealed record ActionInputDescriptor(string Key, string Label, string Type, bool Required)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -111,6 +119,13 @@ public sealed record ActionInputDescriptor(string Key, string Label, string Type
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? MaxLength { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InputRef? Ref { get; init; }
+
+    /// <summary>Only number: the step (1 for whole numbers).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Step { get; init; }
 }
 
 /// <summary>The action is only offered when that field of the record has one of these values.</summary>
@@ -147,7 +162,30 @@ public sealed record ResourceDescriptor(
     /// <summary>Null (left out) when nothing can be edited, and for callers that can't write.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public EditDescriptor? Edit { get; init; }
+
+    /// <summary>The field that names a record (its page title, its option in a picker).</summary>
+    public required string TitleField { get; init; }
+
+    /// <summary>Null (left out) when it can't be created, and for callers that can't write. Same for Delete.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CreateDescriptor? Create { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DeleteDescriptor? Delete { get; init; }
 }
+
+/// <summary>POST /{resource} (contract §14.2).</summary>
+public sealed record CreateDescriptor(string? Confirm, IReadOnlyList<ActionInputDescriptor> Inputs);
+
+/// <summary>DELETE /{resource}/{id} (contract §14.3).</summary>
+public sealed record DeleteDescriptor(string? Confirm);
+
+/// <summary>One line of what a delete takes with it. Effect: delete or unlink.</summary>
+public sealed record DeleteImpact(string Label, int Count, string Effect);
+
+public sealed record DeletePreview(bool Allowed, string? Reason, string ConfirmText, IReadOnlyList<DeleteImpact> Impact);
+
+public sealed record AdminDeletedResponse(bool Deleted, string Id);
 
 public sealed record AdminAppInfo(string Id, string Name, string Version, string Environment);
 
