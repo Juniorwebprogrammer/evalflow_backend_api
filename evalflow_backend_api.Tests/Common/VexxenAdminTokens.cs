@@ -17,6 +17,7 @@ public static class VexxenAdminTokens
     public const string Issuer = "https://vexxen.test";
     public const string Audience = "evalflow";
     public const string Kid = "test-2026";
+    public const string AdminKey = "test-admin-key-with-more-than-32-characters";
 
     public static readonly ECDsaSecurityKey SigningKey = new(ECDsa.Create(ECCurve.NamedCurves.nistP256)) { KeyId = Kid };
 

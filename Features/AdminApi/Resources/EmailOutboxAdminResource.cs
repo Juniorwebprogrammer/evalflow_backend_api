@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using evalflow_backend_api.Domain.Entities;
 using evalflow_backend_api.Domain.Enums;
+using evalflow_backend_api.Features.AdminApi.Access;
 using evalflow_backend_api.Features.AdminApi.Contract;
 using evalflow_backend_api.Infrastructure.BackgroundJobs;
 using evalflow_backend_api.Infrastructure.Database;
@@ -75,7 +76,11 @@ public class EmailOutboxAdminResource(AppDbContext dbContext, EmailQueueSignal s
             {
                 AppliesTo = new ActionAppliesTo("status", ["failed"]),
             },
-        ]);
+        ])
+    {
+        TitleField = "subject",
+        Delete = new DeleteDescriptor("El email se quita de la cola y no se enviará."),
+    };
 
     public ResourceDescriptor Descriptor => Definition;
 
@@ -141,6 +146,22 @@ public class EmailOutboxAdminResource(AppDbContext dbContext, EmailQueueSignal s
     {
         if (AdminQueryExtensions.ParseId(id) is not { } messageId) return null;
         return await dbContext.EmailOutboxMessages.AsNoTracking().Where(m => m.Id == messageId).Select(ToItem).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<DeletePreview?> PreviewDeleteAsync(string id, AdminCaller caller, CancellationToken cancellationToken)
+    {
+        if (AdminQueryExtensions.ParseId(id) is not { } messageId) return null;
+        var message = await dbContext.EmailOutboxMessages.AsNoTracking().FirstOrDefaultAsync(m => m.Id == messageId, cancellationToken);
+        return message is null ? null : AdminQueryExtensions.Preview(message.To, null);
+    }
+
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        var messageId = AdminQueryExtensions.ParseId(id);
+        var message = await dbContext.EmailOutboxMessages.FirstOrDefaultAsync(m => m.Id == messageId, cancellationToken)
+                      ?? throw AdminApiException.NotFound($"{Key}/{id} doesn't exist");
+        dbContext.EmailOutboxMessages.Remove(message);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>

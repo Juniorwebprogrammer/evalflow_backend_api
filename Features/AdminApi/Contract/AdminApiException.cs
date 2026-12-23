@@ -37,4 +37,8 @@ public static class AdminProblemCodes
     public const string Conflict = "conflict";
     public const string MethodNotAllowed = "method_not_allowed";
     public const string Internal = "internal";
+    public const string AdminKeyRequired = "admin_key_required";
+    public const string AdminKeyInvalid = "admin_key_invalid";
+    public const string AdminKeyNotConfigured = "admin_key_not_configured";
+    public const string RateLimited = "rate_limited";
 }

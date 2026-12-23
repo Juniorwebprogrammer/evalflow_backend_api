@@ -44,7 +44,7 @@ public class InviteEmployeeHandler(AppDbContext dbContext, ICurrentUserService c
         if (limitError is not null) return limitError;
 
         // Outside the lock: the email can be slow and doesn't affect the count.
-        await SendInvitationEmailAsync(newEmployee, company.Nombre, cancellationToken);
+        await InvitationEmail.SendAsync(emailService, frontendSettings.Value, newEmployee, company.Nombre, cancellationToken);
         
         return GenerateSuccessResponse(newEmployee);
     }
@@ -89,36 +89,6 @@ public class InviteEmployeeHandler(AppDbContext dbContext, ICurrentUserService c
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task SendInvitationEmailAsync(User user, string companyName, CancellationToken cancellationToken)
-    {
-        var templatePath = Path.Combine(Directory.GetCurrentDirectory(), "Infrastructure", "Notifications", "Templates", "InviteEmail.html");
-        
-        var inviteLink = frontendSettings.Value.BuildLink($"accept-invite?token={user.TokenInvitacion}");
-
-        var emailBody = string.Empty;
-        
-        if (File.Exists(templatePath))
-        {
-            var template = await File.ReadAllTextAsync(templatePath, cancellationToken);
-            emailBody = template
-                .Replace("{{UserNombre}}", user.Nombre)
-                .Replace("{{CompanyNombre}}", companyName)
-                .Replace("{{UserEmail}}", user.Email)
-                .Replace("{{InviteLink}}", inviteLink);
-        }
-        else
-        {
-            emailBody = $"<h1>Hola {user.Nombre},</h1><p>Te han invitado a unirte a <b>{companyName}</b> en EvalFlow.</p><p>Haz clic <a href='{inviteLink}'>aquí</a> para aceptar la invitación y entra con tu cuenta de Vexxen usando {user.Email}.</p>";
-        }
-        
-        await emailService.SendEmailAsync(
-            user.Email,
-            $"Invitación a unirte a {companyName} en Evalflow",
-            emailBody,
-            cancellationToken
-        );
-    }
-    
     private static IResult GenerateSuccessResponse(User user)
     {
         var responsePayload = new InviteEmployeeResponse(

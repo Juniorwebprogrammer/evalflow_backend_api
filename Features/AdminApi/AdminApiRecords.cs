@@ -32,3 +32,10 @@ public record RunAdminActionRecord(string Resource, string Id, string Action, Js
 /// </summary>
 public record EditAdminResourceItemRecord(string Resource, string Id, JsonElement? Body, AdminCaller Caller, string RequestId)
     : IRequest<IResult>;
+
+public record CreateAdminResourceItemRecord(string Resource, JsonElement? Body, AdminCaller Caller, string RequestId) : IRequest<IResult>;
+
+public record PreviewAdminDeleteRecord(string Resource, string Id, AdminCaller Caller) : IRequest<IResult>;
+
+public record DeleteAdminResourceItemRecord(string Resource, string Id, JsonElement? Body, AdminCaller Caller, string RequestId)
+    : IRequest<IResult>;

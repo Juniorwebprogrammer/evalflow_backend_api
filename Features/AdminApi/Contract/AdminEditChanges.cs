@@ -44,7 +44,7 @@ public static class AdminEditChanges
     {
         var empty = value.ValueKind == JsonValueKind.Null
                     || (value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString())
-                        && input.Type is FieldTypes.String or FieldTypes.Text or FieldTypes.Enum);
+                        && input.Type is FieldTypes.String or FieldTypes.Text or FieldTypes.Enum or FieldTypes.Date or FieldTypes.Ref);
         if (empty) return input.Required ? (null, "Required") : (null, null);
 
         if (input.Type is FieldTypes.String or FieldTypes.Text && value.ValueKind == JsonValueKind.String)

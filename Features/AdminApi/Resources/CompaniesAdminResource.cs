@@ -2,8 +2,10 @@ using System.Linq.Expressions;
 using evalflow_backend_api.Domain.Constants;
 using evalflow_backend_api.Domain.Entities;
 using evalflow_backend_api.Features.Admin.CreateAdministrator;
+using evalflow_backend_api.Features.AdminApi.Access;
 using evalflow_backend_api.Features.AdminApi.Contract;
 using evalflow_backend_api.Features.Plans;
+using evalflow_backend_api.Infrastructure.Companies;
 using evalflow_backend_api.Infrastructure.Database;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -90,7 +92,10 @@ public class CompaniesAdminResource(AppDbContext dbContext, ISender sender) : IA
         true,
         [
             new RelationDescriptor("Usuarios", UsersAdminResource.Key, "company"),
+            new RelationDescriptor("Departamentos", DepartmentsAdminResource.Key, "company"),
+            new RelationDescriptor("Puestos", JobPositionsAdminResource.Key, "company"),
             new RelationDescriptor("Ciclos de evaluación", EvaluationCyclesAdminResource.Key, "company"),
+            new RelationDescriptor("Plantillas", TemplatesAdminResource.Key, "company"),
         ],
         [
             new ActionDescriptor(
@@ -107,6 +112,9 @@ public class CompaniesAdminResource(AppDbContext dbContext, ISender sender) : IA
                 ]),
         ])
     {
+        TitleField = "name",
+        Delete = new DeleteDescriptor(
+            "Se borra la empresa con sus personas y todas sus evaluaciones. La suscripción de Vexxen no se toca: se cancela desde Vexxen. No se puede deshacer."),
         // Only what describes the company, as its Owner/HR edit it in the app (PUT /Company/update). Not the plan
         // (set-plan), the identificationId (the tenant key in every JWT and URL), the billing user (Vexxen's
         // subscription decides it) nor the branding (logo, colours), which isn't in the record.
@@ -190,6 +198,30 @@ public class CompaniesAdminResource(AppDbContext dbContext, ISender sender) : IA
     }
 
     public async Task<object?> GetAsync(string id, CancellationToken cancellationToken) => await FindAsync(id, cancellationToken);
+
+    public async Task<DeletePreview?> PreviewDeleteAsync(string id, AdminCaller caller, CancellationToken cancellationToken)
+    {
+        if (AdminQueryExtensions.ParseId(id) is not { } companyId) return null;
+        var company = await Visible(dbContext).FirstOrDefaultAsync(c => c.Id == companyId, cancellationToken);
+        if (company is null) return null;
+        return AdminQueryExtensions.Preview(company.Nombre, null,
+            new("Personas", await dbContext.Users.CountAsync(u => u.EmpresaID == companyId, cancellationToken), "delete"),
+            new("Departamentos", await dbContext.Departments.CountAsync(d => d.EmpresaID == companyId, cancellationToken), "delete"),
+            new("Puestos", await dbContext.JobPositions.CountAsync(j => j.EmpresaID == companyId, cancellationToken), "delete"),
+            new("Ciclos de evaluación", await dbContext.EvaluationCycles.CountAsync(c => c.EmpresaID == companyId, cancellationToken), "delete"),
+            new("Plantillas", await dbContext.Templates.CountAsync(t => t.EmpresaID == companyId, cancellationToken), "delete"),
+            new("Formularios de evaluación",
+                await dbContext.EvaluationSubmissions.CountAsync(s => s.Cycle!.EmpresaID == companyId, cancellationToken), "delete"));
+    }
+
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        var companyId = AdminQueryExtensions.ParseId(id) ?? throw AdminApiException.NotFound($"{Key}/{id} doesn't exist");
+        var company = await dbContext.Companies
+            .FirstOrDefaultAsync(c => c.Id == companyId && c.IdentificationId != CreateAdministratorCommand.InternalCompanyId, cancellationToken)
+            ?? throw AdminApiException.NotFound($"{Key}/{id} doesn't exist");
+        await CompanyEraser.EraseAsync(dbContext, company, cancellationToken);
+    }
 
     private async Task<CompanyAdminItem?> FindAsync(string id, CancellationToken cancellationToken)
     {

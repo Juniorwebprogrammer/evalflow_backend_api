@@ -18,6 +18,7 @@ public class AdminApiAuthTests : IntegrationTestBase
     {
         // The desktop app sends no X-Api-Key: the Admin API doesn't ask for it.
         var client = CreateClient(includeApiKey: false);
+        client.DefaultRequestHeaders.Add("X-Admin-Key", VexxenAdminTokens.AdminKey);
         if (token is not null) client.DefaultRequestHeaders.Authorization = VexxenAdminTokens.Bearer(token);
         return client;
     }
@@ -159,7 +160,7 @@ public class AdminApiAuthTests : IntegrationTestBase
     [Fact]
     public async Task OtherMethods_405MethodNotAllowed()
     {
-        var response = await AdminClient(VexxenAdminTokens.Operator()).DeleteAsync("/admin/v1/companies/1");
+        var response = await AdminClient(VexxenAdminTokens.Operator()).PutAsync("/admin/v1/companies/1", null);
 
         response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
         (await ProblemAsync(response)).GetProperty("code").GetString().Should().Be("method_not_allowed");

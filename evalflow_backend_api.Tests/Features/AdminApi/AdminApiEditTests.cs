@@ -15,6 +15,7 @@ public class AdminApiEditTests : IntegrationTestBase
     private HttpClient AdminClient(string token)
     {
         var client = CreateClient(includeApiKey: false);
+        client.DefaultRequestHeaders.Add("X-Admin-Key", VexxenAdminTokens.AdminKey);
         client.DefaultRequestHeaders.Authorization = VexxenAdminTokens.Bearer(token);
         return client;
     }
@@ -73,7 +74,7 @@ public class AdminApiEditTests : IntegrationTestBase
     {
         var manifest = await JsonAsync(await Operator.GetAsync("/admin/v1/manifest"));
 
-        manifest.GetProperty("contractVersion").GetString().Should().Be("1.2");
+        manifest.GetProperty("contractVersion").GetString().Should().Be("1.3");
 
         var companies = Resource(manifest, "companies").GetProperty("edit");
         companies.GetProperty("confirm").ValueKind.Should().Be(JsonValueKind.Null);
@@ -86,8 +87,9 @@ public class AdminApiEditTests : IntegrationTestBase
 
         var users = Resource(manifest, "users").GetProperty("edit");
         users.GetProperty("confirm").GetString().Should().NotBeNullOrEmpty();
-        var role = users.GetProperty("inputs").EnumerateArray().Single();
-        role.GetProperty("key").GetString().Should().Be("role");
+        var userInputs = users.GetProperty("inputs").EnumerateArray().ToList();
+        userInputs.Select(i => i.GetProperty("key").GetString()).Should().Equal("role", "department", "jobPosition", "superior");
+        var role = userInputs[0];
         role.GetProperty("type").GetString().Should().Be("enum");
         role.GetProperty("enum").EnumerateArray().Select(o => o.GetProperty("value").GetString())
             .Should().Equal("owner", "rrhh", "superior", "employee");
@@ -99,8 +101,8 @@ public class AdminApiEditTests : IntegrationTestBase
             resource.GetProperty("edit").GetProperty("inputs").EnumerateArray().Should().OnlyContain(i => fields.Contains(i.GetProperty("key").GetString()));
         }
 
-        Resource(manifest, "evaluation-cycles").TryGetProperty("edit", out _).Should().BeFalse();
         Resource(manifest, "email-outbox").TryGetProperty("edit", out _).Should().BeFalse();
+        Resource(manifest, "audit-log").TryGetProperty("edit", out _).Should().BeFalse();
     }
 
     [Fact]
@@ -108,7 +110,7 @@ public class AdminApiEditTests : IntegrationTestBase
     {
         var manifest = await JsonAsync(await Viewer.GetAsync("/admin/v1/manifest"));
 
-        manifest.GetProperty("contractVersion").GetString().Should().Be("1.2");
+        manifest.GetProperty("contractVersion").GetString().Should().Be("1.3");
         manifest.GetProperty("resources").EnumerateArray().Where(r => r.TryGetProperty("edit", out _)).Should().BeEmpty();
     }
 
@@ -244,9 +246,9 @@ public class AdminApiEditTests : IntegrationTestBase
     }
 
     [Theory]
-    [InlineData("evaluation-cycles")]
     [InlineData("email-outbox")]
-    [InlineData("templates")]
+    [InlineData("audit-log")]
+    [InlineData("nope")]
     public async Task Patch_AResourceWithoutEdit_404(string resource)
     {
         var response = await Patch(Operator, $"{resource}/1", new { name = "X" });

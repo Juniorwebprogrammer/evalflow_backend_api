@@ -1,5 +1,6 @@
 using evalflow_backend_api.Features.AdminApi.Contract;
 using evalflow_backend_api.Features.AdminApi.Http;
+using evalflow_backend_api.Features.AdminApi.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
@@ -80,6 +81,15 @@ public static class VexxenAdminAuthentication
             {
                 context.HandleResponse();
                 var hasToken = context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
+                // Failed attempts are counted by IP (contract §15.2): past the limit, 429 instead of 401.
+                var security = context.HttpContext.RequestServices.GetRequiredService<AdminSecurity>();
+                if (security.CountFailure(context.HttpContext) is { } retryAfter)
+                {
+                    context.Response.Headers.RetryAfter = retryAfter.ToString();
+                    await AdminProblem.WriteAsync(context.HttpContext, StatusCodes.Status429TooManyRequests, AdminProblemCodes.RateLimited,
+                        $"Too many requests: wait {retryAfter} s");
+                    return;
+                }
                 context.Response.Headers.WWWAuthenticate = "Bearer error=\"invalid_token\"";
                 await AdminProblem.WriteAsync(context.HttpContext, StatusCodes.Status401Unauthorized, AdminProblemCodes.Unauthorized,
                     hasToken ? "The access token is not valid or has expired" : "Missing access token");
